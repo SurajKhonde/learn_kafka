@@ -1,8 +1,21 @@
+name: marketstream-v2
+x-app: &app
+  build: .
+  image: marketstream-local:v2
+  restart: unless-stopped
+  environment: &env
+    KAFKA_BROKERS: kafka:9092
+    DATABASE_URL: postgresql://marketstream:${POSTGRES_PASSWORD:-marketstream-local}@postgres:5432/marketstream
+    REDIS_URL: redis://redis:6379
+    SYMBOLS: ${SYMBOLS:-btcusdt,ethusdt,solusdt,bnbusdt,xrpusdt}
+    BINANCE_WS: ${BINANCE_WS:-wss://data-stream.binance.vision}
+    BINANCE_REST: ${BINANCE_REST:-https://data-api.binance.vision}
+  depends_on: &ready
+    init: {condition: service_completed_successfully}
 services:
   kafka:
     image: apache/kafka:4.4.0
-    ports:
-      - '127.0.0.1:19092:19092'
+    ports: ['127.0.0.1:19092:19092']
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -18,53 +31,62 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
       KAFKA_LOG_DIRS: /var/lib/kafka/data
-      KAFKA_HEAP_OPTS: -Xms512m -Xmx1g
+      KAFKA_HEAP_OPTS: -Xms384m -Xmx768m
       CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
-    volumes:
-      - kafka-data:/var/lib/kafka/data
+    volumes: ['kafka-data:/var/lib/kafka/data']
     healthcheck:
-      test: ['CMD-SHELL', '/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1']
-      interval: 10s
+      test: ['CMD-SHELL','/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1']
+      interval: 15s
       timeout: 10s
-      retries: 12
+      retries: 15
       start_period: 30s
+  postgres:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: marketstream
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-marketstream-local}
+      POSTGRES_DB: marketstream
+    volumes: ['postgres-data:/var/lib/postgresql/data']
+    healthcheck:
+      test: ['CMD-SHELL','pg_isready -U marketstream -d marketstream']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:7.4-alpine
+    command: ['redis-server','--maxmemory','256mb','--maxmemory-policy','noeviction']
+    healthcheck:
+      test: ['CMD','redis-cli','ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
   init:
-    build: .
-    command: ['node', 'src/init.js']
-    environment: &common
-      KAFKA_BROKERS: kafka:9092
-      KAFKA_TOPIC: market.trades.raw
+    <<: *app
+    restart: 'no'
+    command: ['node','src/init.js']
     depends_on:
-      kafka:
-        condition: service_healthy
+      kafka: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
   ingestion:
-    build: .
-    command: ['node', 'src/producer.js']
-    environment:
-      <<: *common
-      SYMBOLS: ${SYMBOLS:-btcusdt,ethusdt,solusdt}
-      BINANCE_WS: ${BINANCE_WS:-wss://data-stream.binance.vision}
-    depends_on: &ready
-      init:
-        condition: service_completed_successfully
-    restart: unless-stopped
-  live-prices:
-    build: .
-    command: ['node', 'src/consumer.js']
-    environment:
-      <<: *common
-      GROUP_ID: live-prices-v1
-      MODE: prices
-    depends_on: *ready
-    restart: unless-stopped
+    <<: *app
+    command: ['node','src/ingestion.js']
+  candles:
+    <<: *app
+    command: ['node','src/candles.js']
+  live-state:
+    <<: *app
+    command: ['node','src/live.js']
   analytics:
-    build: .
-    command: ['node', 'src/consumer.js']
-    environment:
-      <<: *common
-      GROUP_ID: analytics-v1
-      MODE: analytics
-    depends_on: *ready
-    restart: unless-stopped
+    <<: *app
+    command: ['node','src/analytics.js']
+  history:
+    <<: *app
+    command: ['node','src/history.js']
+  gateway:
+    <<: *app
+    command: ['node','src/gateway.js']
+    ports: ['127.0.0.1:${WEB_PORT:-8080}:8080']
 volumes:
   kafka-data:
+  postgres-data:
