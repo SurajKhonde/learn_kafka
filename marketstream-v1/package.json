@@ -1,1 +1,0 @@
-{"name":"marketstream","version":"2.0.0","private":true,"type":"module","scripts":{"build":"vite build","test":"node --test"},"dependencies":{"express":"4.21.2","kafkajs":"2.2.4","pg":"8.16.3","redis":"4.7.0","ws":"8.18.3","react":"19.1.1","react-dom":"19.1.1","vite":"6.3.6","lightweight-charts":"5.0.9"}}

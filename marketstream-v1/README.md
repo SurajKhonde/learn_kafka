@@ -1,42 +1,89 @@
-# MarketStream V2
-Local, read-only Binance Spot market data and Kafka learning platform. No exchange credentials or trading endpoints. Single Docker Compose project.
+# MarketStream Trader V4.1 — Independent applications
 
-## Run from Ubuntu WSL 2
-Start Docker Desktop and enable WSL integration for Ubuntu (Settings > Resources > WSL Integration). Check `docker info` and `docker compose version`. Extract the archive into your Linux home directory, then:
+Three independent Node.js projects; no root package.json, Vite configuration, node_modules, or combined application image. Each frontend has its own dependencies, Vite configuration, source, build output, Dockerfile, and Nginx config. The backend contains only the API and market workers. The root Compose file is infrastructure orchestration, not a shared application build.
 
-```bash
-cd ~/marketstream-v2
-cp .env.example .env
+Virtual funds only. No real-money payments, deposits, withdrawals or cash equivalent. All trading prices come from the existing Binance public market feed.
+
+## Start all services (Windows PowerShell)
+
+In the previous V4 project directory run `docker compose down` (do not add `-v`). Extract V4.1 and enter its root directory. Copy the previous `.env` if customized; otherwise run:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Start the stack:
+
+```powershell
 docker compose up -d --build
 docker compose ps -a
-docker compose logs -f ingestion history
 ```
 
-Open http://localhost:8080 in Windows. The Market tab shows actual Binance trade prices, top 20 bid/ask levels, volume and candlestick charts. Infrastructure shows Kafka partition offsets/group lag, PostgreSQL size/connections/transaction counters/cache hit and candle counts, Redis memory/ops/client/eviction counters, and service heartbeats. History takes time to backfill; charts reload history every 30 seconds. Missing data stays blank. `init` exiting 0 is expected. If 8080 is occupied, set WEB_PORT=8081 in .env. Kafka uses localhost:19092 externally and kafka:9092 internally; native Kafka on 9092 can coexist.
+| Component | Local URL | Internal service |
+|---|---|---|
+| User frontend | http://localhost:8080/ | user-frontend:80 |
+| Admin frontend | http://localhost:8081/ | admin-frontend:80 |
+| Backend API | http://localhost:8000/health | gateway:8080 |
 
-## Architecture
-Binance combined WebSocket -> ingestion -> three Kafka topics (five partitions each, symbol key). Independent consumer groups: candles-v2 persists closed klines to PostgreSQL and caches current candles in Redis; live-v2 caches latest trades and partial depth snapshots; analytics-v2 computes approximate current processing-minute trade counts/volume. History service pages Binance REST klines, reconciles recent candles and periodically resweeps 48 hours, and deletes old rows. Gateway serves React, historical REST, live WS subscription snapshots every 250ms and metrics sampled every 10s. Kafka and PostgreSQL have persistent named volumes. Redis is disposable, key TTLs bound state; no permanent raw ticks or depth in PostgreSQL.
+Admin no longer lives at `/admin/` on the user frontend. The three host ports can be configured via WEB_PORT, ADMIN_PORT and API_PORT in the root .env file. Ports are bound to loopback by default. The gateway no longer serves React static files. Both frontend Nginx servers forward API and WebSocket traffic to the gateway, preserving the incoming Host so same-origin cookie authentication works.
 
-**Design scope:** exactly 1m, 5m, 15m, 1h, 4h candles; rolling 48 hours by candle open time. Binance native kline streams are used for authoritative OHLCV, rather than implementing custom trade-derived candles in this version. Depth is exchange top-20 snapshots, not a reconstructed full order book. Trades remain useful for live price and independent analytics. Five symbols by default to fit a laptop; set SYMBOLS in .env (comma-separated lowercase pairs, up to 100 recommended). Increasing symbols increases CPU, network and backfill time. Kafka retention targets six hours (trades/candles), one hour (depth), with per-partition size limits 256 MiB / 64 MiB respectively; deletion is segment-based and not a hard disk quota. Approximate total configured topic size 2.8 GiB before overhead/internal topics. No ZooKeeper. Local single broker, replication 1, not high availability.
+The default first-run administrator is `admin` / `admin` for local use only. Change the password immediately; administrative operations require the change first. Existing administrators keep their current passwords; bootstrap credentials do not reset them.
 
-## Commands
-```bash
-docker compose logs -f candles live-state analytics
-docker compose exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --describe
-docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:9092 --describe --all-groups
-docker compose exec postgres psql -U marketstream -d marketstream -c 'SELECT interval,count(*) FROM candles GROUP BY interval;'
-docker compose exec redis redis-cli INFO memory
-docker compose stats
+## Independent frontend development
+
+Keep the Compose backend and infrastructure running. From the project root open a terminal for the user application:
+
+```powershell
+cd user-frontend
+npm install
+npm run dev
 ```
-Stop analytics after it has committed offsets; observe lag in Infrastructure, then restart it:
-```bash
-docker compose stop analytics
-docker compose start analytics
+
+User Vite development: http://localhost:5173/.
+
+In another terminal from the project root:
+
+```powershell
+cd admin-frontend
+npm install
+npm run dev
 ```
-`docker compose down` stops services and retains Kafka/Postgres data. `docker compose down -v` deletes historical data and Kafka logs; do not use unless deliberately resetting.
 
-## Troubleshooting
-`docker compose logs --tail=100 kafka init ingestion history gateway` is the first diagnostic. If REST or WebSocket is unavailable, check host internet/DNS and Binance regional access rules; do not bypass restrictions. Try the public endpoint from WSL: `curl -I --connect-timeout 10 https://data-api.binance.vision/api/v3/ping`. Docker must also have outbound HTTPS. A connected gateway is not proof Binance is connected: see ingestion heartbeat. Password is local-only default; do not expose this app to the internet. Password values with URL special characters require URL encoding in DATABASE_URL. If changing Postgres credentials after volume initialization, update database credentials deliberately.
+Admin Vite development: http://localhost:5174/.
 
-## Limits and verification
-Node source syntax and YAML structure checked. Docker engine unavailable in authoring environment; npm registry DNS failed, so dependencies, frontend bundle, live endpoints and integration runtime could not be tested here. No claim of production readiness. KafkaJS compatibility with Kafka 4.4 must be verified at runtime. Ingestion memory buffering can lose events across failures; reconnect can miss trades. Analytics is approximate and can double count on replay. REST reconciliation repairs candle history subject to API availability; raw trade gaps are not backfilled. Monitoring is an application dashboard, not full Prometheus/Grafana/JMX/host CPU-disk telemetry; use docker compose stats for container CPU/memory. Dashboard uses actual counters and does not fabricate metrics. Single-instance local services, no authentication/TLS beyond Binance HTTPS/WSS.
+Both development servers proxy `/api` and `/ws` to http://127.0.0.1:8000 by default. If API_PORT differs, configure BACKEND_URL in each frontend's own `.env`. Use an empty PUBLIC_ORIGIN for default local development. Run `npm run build` inside either frontend to produce its own `dist/`. `npm run preview` serves the corresponding build with its local API proxy. Shared authentication UI and styles are copied into each frontend intentionally; there are no cross-project file imports.
+
+To rebuild just one Docker application from the root:
+
+```powershell
+docker compose up -d --build --no-deps user-frontend
+docker compose up -d --build --no-deps admin-frontend
+```
+
+For backend tests:
+
+```powershell
+cd backend
+npm install
+npm test
+```
+
+Backend `npm start` runs the API; additional npm scripts run the individual consumers, initialization and settlement. Running the backend outside Docker requires reachable Kafka, PostgreSQL and Redis with correctly supplied environment variables, and schema/topic initialization. Root Compose remains the simplest way to run infrastructure; PostgreSQL and Redis are not published to the host by default.
+
+## Features preserved from V4
+
+- Registration and password login, separate user/admin session cookies, role-based access, password change, persistent per-user $100 virtual starting balance.
+- Admin account search, audited and idempotent virtual allocations, infrastructure monitoring.
+- Five pairs, original Binance candlesticks and volume, 1m/5m/15m/1h/4h, zoom/pan, horizontal support and resistance lines, browser-local drawings.
+- Buy/Sell on 1m only, fixed 60s from server acceptance, $1 minimum, 80% virtual profit on win, equal prices refund. First recorded tick at or within 5 seconds after expiry determines exit price; missing data refunds after 30 seconds. Stale data disables entry.
+- Existing Kafka streams, PostgreSQL settlement worker, history backfill, Redis live state and monitoring.
+
+Compose project name `marketstream-v3` and volume names are preserved. Existing PostgreSQL data and Kafka logs remain when reusing that project's volumes; never run `docker compose down -v` unless intentionally deleting data. V3 anonymous wallets remain separate from registered accounts. Reuse the existing database password with initialized volumes.
+
+## Production considerations
+
+Deploy the user and admin builds independently, each behind a same-origin reverse proxy routing `/api` and `/ws` to the private backend. The bundled Nginx configuration is for root Compose; outside Docker replace its gateway target and Docker resolver with your reachable backend and DNS configuration. For HTTPS, configure `SECURE_COOKIES=true`, set a strong initial `ADMIN_PASSWORD`, and set `PUBLIC_ORIGIN` to the explicit comma-separated allowed HTTPS origins (e.g. `https://trade.example.com,https://admin.example.com`). Keep the database, Kafka, Redis and backend private. Restrict admin access, configure rate limiting and backups, and test authentication, account isolation, chart updates, settlement and recovery. Existing login throttling is process-local and not proxy-aware; configure trusted proxy handling and gateway-level rate limiting before exposing the system. No password recovery or email verification is implemented. Single broker and single database are not highly available.
+
+## Validation scope
+
+Source syntax, relative imports, package separation, Compose YAML and existing six trade-rule unit tests were checked. Full dependency installation, Vite production builds, Nginx configuration runtime, Docker and live browser integration were not verified in the authoring environment.

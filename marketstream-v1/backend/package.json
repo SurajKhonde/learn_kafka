@@ -1,0 +1,24 @@
+{
+  "name": "marketstream-backend",
+  "version": "4.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/gateway.js",
+    "test": "node --test",
+    "init": "node src/init.js",
+    "ingestion": "node src/ingestion.js",
+    "candles": "node src/candles.js",
+    "live-state": "node src/live.js",
+    "analytics": "node src/analytics.js",
+    "history": "node src/history.js",
+    "settlement": "node src/paper-engine.js"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "kafkajs": "2.2.4",
+    "pg": "8.16.3",
+    "redis": "4.7.0",
+    "ws": "8.18.3"
+  }
+}

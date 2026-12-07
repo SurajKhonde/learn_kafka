@@ -1,9 +1,12 @@
-name: marketstream-v2
+name: marketstream-v3
 x-app: &app
-  build: .
-  image: marketstream-local:v2
+  build: ./backend
+  image: marketstream-backend:v4.1
   restart: unless-stopped
   environment: &env
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin}
+    SECURE_COOKIES: ${SECURE_COOKIES:-false}
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
     KAFKA_BROKERS: kafka:9092
     DATABASE_URL: postgresql://marketstream:${POSTGRES_PASSWORD:-marketstream-local}@postgres:5432/marketstream
     REDIS_URL: redis://redis:6379
@@ -83,10 +86,25 @@ services:
   history:
     <<: *app
     command: ['node','src/history.js']
+  paper-engine:
+    <<: *app
+    command: ['node','src/paper-engine.js']
   gateway:
     <<: *app
     command: ['node','src/gateway.js']
-    ports: ['127.0.0.1:${WEB_PORT:-8080}:8080']
+    ports: ['127.0.0.1:${API_PORT:-8000}:8080']
+  user-frontend:
+    build: ./user-frontend
+    image: marketstream-user-frontend:v4.1
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports: ['127.0.0.1:${WEB_PORT:-8080}:80']
+  admin-frontend:
+    build: ./admin-frontend
+    image: marketstream-admin-frontend:v4.1
+    restart: unless-stopped
+    depends_on: [gateway]
+    ports: ['127.0.0.1:${ADMIN_PORT:-8081}:80']
 volumes:
   kafka-data:
   postgres-data:
